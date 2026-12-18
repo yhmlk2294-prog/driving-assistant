@@ -18,7 +18,32 @@ jobs:
           F=DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/ListenActivity.kt
           sed -i 's|val comp = bestRecognizerComponent()|val comp: ComponentName? = null|' $F
           sed -i 's|sayAndFinish("הייתה תקלה בזיהוי הדיבור")|sayAndFinish("תקלה בזיהוי הדיבור מספר $error")|' $F
-          grep -n "val comp\|מספר" $F
+
+      - name: Make commands flexible
+        run: |
+          python3 - <<'PY'
+          p = "DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/Brain.kt"
+          s = open(p, encoding="utf-8").read()
+          old = "val t = normalize(raw)"
+          assert s.count(old) == 1
+          s = s.replace(old, "val t = canon(normalize(raw))")
+          marker = "fun normalize(raw: String): String ="
+          assert marker in s
+          code = '''private val verbMap = mapOf("תפתחי" to "תפתח", "פתחי" to "פתח", "תשלחי" to "תשלח", "שלחי" to "שלח", "תתקשרי" to "תתקשר", "חייגי" to "חייג", "תחייגי" to "תחייג", "תנווטי" to "תנווט", "נווטי" to "נווט", "תכתבי" to "תכתוב", "כתבי" to "כתוב", "תעני" to "תענה", "תגיבי" to "תגיב", "תשיבי" to "תשיב", "תעצרי" to "תעצור", "תגבירי" to "תגביר", "תנמיכי" to "תנמיך", "תנגני" to "תנגן", "תקריאי" to "תקריא", "תפעילי" to "תפעיל", "הפעילי" to "הפעל", "תלחצי" to "תלחץ", "תגללי" to "תגלול", "תנתקי" to "תנתק")
+              private val fillerWords = setOf("בבקשה", "היי", "הי", "נו", "אז")
+              fun canon(t: String): String {
+                  val w = t.split(" ").filter { it.isNotBlank() }.toMutableList()
+                  while (w.size > 1 && w[0] in fillerWords) w.removeAt(0)
+                  if (w.isNotEmpty()) w[0] = verbMap[w[0]] ?: w[0]
+                  return w.joinToString(" ")
+              }
+              '''
+          s = s.replace(marker, code + marker, 1)
+          msg = 'return Outcome("לא הבנתי. אפשר להגיד עזרה כדי לשמוע מה אני יודעת לעשות")'
+          if msg in s:
+              s = s.replace(msg, 'return Outcome("לא הבנתי. שמעתי: " + raw)')
+          open(p, "w", encoding="utf-8").write(s)
+          PY
 
       - name: Better voice
         run: |
