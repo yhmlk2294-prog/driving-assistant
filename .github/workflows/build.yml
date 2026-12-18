@@ -45,6 +45,166 @@ jobs:
           open(p, "w", encoding="utf-8").write(s)
           PY
 
+      - name: Faster end of speech
+        run: |
+          python3 - <<'PY'
+          p = "DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/ListenActivity.kt"
+          s = open(p, encoding="utf-8").read()
+          pairs = [
+              ("    private var finished = false", "    private var finished = false\n    private val stopNow = Runnable { recognizer?.stopListening() }"),
+              ("?.let { heard.text = it }", "?.let { heard.text = it; main.removeCallbacks(stopNow); main.postDelayed(stopNow, 1100) }"),
+              ("override fun onResults(results: Bundle?) {", "override fun onResults(results: Bundle?) {\n                main.removeCallbacks(stopNow)"),
+              ("override fun onError(error: Int) {", "override fun onError(error: Int) {\n                main.removeCallbacks(stopNow)"),
+              ("putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)", "putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)\n            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)\n            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)"),
+              ("finished = true", "finished = true\n        main.removeCallbacks(stopNow)"),
+          ]
+          for old, new in pairs:
+              assert old in s, old
+              s = s.replace(old, new, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - name: Always on
+        run: |
+          D=DrivingAssistant/app/src/main
+          cat > $D/java/com/yakov/drivingassistant/BootReceiver.kt <<'KT'
+          package com.yakov.drivingassistant
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(ctx: Context, intent: Intent) {
+                  if (App.instance.prefs.alwaysOn) FloatingButtonService.start(ctx)
+              }
+          }
+          KT
+          python3 - <<'PY'
+          base = "DrivingAssistant/app/src/main/"
+          def edit(path, pairs):
+              p = base + path
+              s = open(p, encoding="utf-8").read()
+              for old, new in pairs:
+                  assert old in s, old
+                  s = s.replace(old, new, 1)
+              open(p, "w", encoding="utf-8").write(s)
+          K = "java/com/yakov/drivingassistant/"
+          edit(K + "Prefs.kt", [
+              ("    fun aliasMap()", '    var alwaysOn: Boolean get() = bool("always_on", false); set(v) = putB("always_on", v)\n\n    fun aliasMap()'),
+          ])
+          edit(K + "FloatingButtonService.kt", [
+              ("stopSelf(); return START_NOT_STICKY", "App.instance.prefs.alwaysOn = false; stopSelf(); return START_NOT_STICKY"),
+          ])
+          edit(K + "CarBluetoothReceiver.kt", [
+              ("FloatingButtonService.stop(ctx)", "if (!prefs.alwaysOn) FloatingButtonService.stop(ctx)"),
+          ])
+          edit(K + "MainActivity.kt", [
+              ('"הצג כפתור צף" to {', '"🟢 הדלק תמיד" to {'),
+              ('else { FloatingButtonService.start(this); toast("הכפתור הצף פעיל") }', 'else { prefs.alwaysOn = true; FloatingButtonService.start(this); toast("דולקת קבוע ✓") }'),
+              ('"הסתר כפתור" to { FloatingButtonService.stop(this) }', '"🔴 כבה" to { prefs.alwaysOn = false; FloatingButtonService.stop(this); toast("כבויה") }'),
+              ("super.onResume()\n        refreshStatus()", "super.onResume()\n        if (prefs.alwaysOn && !FloatingButtonService.running && Settings.canDrawOverlays(this)) FloatingButtonService.start(this)\n        refreshStatus()"),
+          ])
+          edit("AndroidManifest.xml", [
+              ('<uses-permission android:name="android.permission.INTERNET" />', '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />'),
+              ("    </application>", '        <receiver\n            android:name=".BootReceiver"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n            </intent-filter>\n        </receiver>\n    </application>'),
+          ])
+          PY
+
+      - name: App names in English and Hebrew
+        run: |
+          D=DrivingAssistant/app/src/main
+          cat > $D/java/com/yakov/drivingassistant/AppMatch.kt <<'KT'
+          package com.yakov.drivingassistant
+
+          object AppMatch {
+
+              private fun skeleton(s: String): String {
+                  val sb = StringBuilder()
+                  var wordStart = true
+                  for (ch in s.lowercase()) {
+                      if (!ch.isLetter()) {
+                          wordStart = true
+                          continue
+                      }
+                      val c: Char? = when (ch) {
+                          'ב', 'b', 'v', 'w' -> 'B'
+                          'ו' -> if (wordStart) 'B' else null
+                          'פ', 'ף', 'p', 'f' -> 'P'
+                          'כ', 'ך', 'ק', 'k', 'c', 'q' -> 'K'
+                          'ג', 'g', 'j' -> 'G'
+                          'ד', 'd' -> 'D'
+                          'ז', 'ס', 'ש', 'צ', 'ץ', 's', 'z', 'x' -> 'S'
+                          'ט', 'ת', 't' -> 'T'
+                          'ל', 'l' -> 'L'
+                          'מ', 'ם', 'm' -> 'M'
+                          'נ', 'ן', 'n' -> 'N'
+                          'ר', 'r' -> 'R'
+                          else -> null
+                      }
+                      wordStart = false
+                      if (c != null && (sb.isEmpty() || sb.last() != c)) sb.append(c)
+                  }
+                  return sb.toString()
+              }
+
+              private fun editDistance(a: String, b: String): Int {
+                  val dp = IntArray(b.length + 1) { it }
+                  for (i in 1..a.length) {
+                      var prev = dp[0]
+                      dp[0] = i
+                      for (j in 1..b.length) {
+                          val tmp = dp[j]
+                          dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+                          prev = tmp
+                      }
+                  }
+                  return dp[b.length]
+              }
+
+              private fun score(label: String, spoken: String): Double {
+                  val sp = skeleton(spoken)
+                  if (sp.length < 2) return 0.0
+                  val candidates = mutableListOf(skeleton(label))
+                  for (w in label.split(" ", "-", "_", ".")) {
+                      val k = skeleton(w)
+                      if (k.length >= 2) candidates.add(k)
+                  }
+                  var best = 0.0
+                  for (k in candidates) {
+                      if (k.length < 2) continue
+                      val sim = 1.0 - editDistance(sp, k).toDouble() / maxOf(sp.length, k.length)
+                      val need = if (sp.length >= 4 && k.length >= 4) 0.74 else 0.99
+                      if (sim >= need && sim > best) best = sim
+                  }
+                  return best
+              }
+
+              fun best(labels: List<String>, spoken: String): String? {
+                  var bestLabel: String? = null
+                  var bestScore = 0.0
+                  for (l in labels) {
+                      val sc = score(l, spoken)
+                      if (sc <= 0.0) continue
+                      if (sc > bestScore || (sc == bestScore && bestLabel != null && l.length < bestLabel.length)) {
+                          bestScore = sc
+                          bestLabel = l
+                      }
+                  }
+                  return bestLabel
+              }
+          }
+          KT
+          python3 - <<'PY'
+          p = "DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/Actions.kt"
+          s = open(p, encoding="utf-8").read()
+          old = "?: alt?.let { a -> apps.firstOrNull { matches(it.first, it.second, a) } }"
+          assert s.count(old) == 1
+          new = old + "\n            ?: AppMatch.best(apps.map { it.first }, spoken)?.let { n -> apps.firstOrNull { it.first == n } }"
+          s = s.replace(old, new)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
       - name: Better voice
         run: |
           python3 - <<'PY'
