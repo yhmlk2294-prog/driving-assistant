@@ -13,6 +13,34 @@ jobs:
       - name: Unzip project
         run: unzip -o DrivingAssistant.zip
 
+      - name: Fix speech recognition
+        run: |
+          F=DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/ListenActivity.kt
+          sed -i 's|val comp = bestRecognizerComponent()|val comp: ComponentName? = null|' $F
+          sed -i 's|sayAndFinish("הייתה תקלה בזיהוי הדיבור")|sayAndFinish("תקלה בזיהוי הדיבור מספר $error")|' $F
+          grep -n "val comp\|מספר" $F
+
+      - name: Better voice
+        run: |
+          python3 - <<'PY'
+          p = "DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/Speaker.kt"
+          s = open(p, encoding="utf-8").read()
+          marker = "        tts.setAudioAttributes("
+          code = '''        try {
+            val best = tts.voices
+                ?.filter { it.locale.language == "he" || it.locale.language == "iw" }
+                ?.sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }
+                    .thenByDescending { it.isNetworkConnectionRequired })
+                ?.firstOrNull()
+            if (best != null) tts.voice = best
+        } catch (e: Exception) {
+        }
+'''
+          assert marker in s
+          s = s.replace(marker, code + marker, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
