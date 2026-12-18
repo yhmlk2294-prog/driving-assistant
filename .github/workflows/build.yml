@@ -26,16 +26,7 @@ jobs:
           p = "DrivingAssistant/app/src/main/java/com/yakov/drivingassistant/Speaker.kt"
           s = open(p, encoding="utf-8").read()
           marker = "        tts.setAudioAttributes("
-          code = '''        try {
-            val best = tts.voices
-                ?.filter { it.locale.language == "he" || it.locale.language == "iw" }
-                ?.sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }
-                    .thenByDescending { it.isNetworkConnectionRequired })
-                ?.firstOrNull()
-            if (best != null) tts.voice = best
-        } catch (e: Exception) {
-        }
-'''
+          code = '        try { val best = tts.voices?.filter { it.locale.language == "he" || it.locale.language == "iw" }?.maxByOrNull { it.quality }; if (best != null) tts.voice = best } catch (e: Exception) { }\n'
           assert marker in s
           s = s.replace(marker, code + marker, 1)
           open(p, "w", encoding="utf-8").write(s)
